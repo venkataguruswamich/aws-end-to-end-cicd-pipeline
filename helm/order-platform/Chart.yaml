@@ -1,0 +1,14 @@
+apiVersion: v2
+name: order-platform
+description: Helm chart for the Order Platform microservices (product-service & order-service)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - microservices
+  - spring-boot
+  - devops
+  - aws-eks
+maintainers:
+  - name: venkataguruswamich
+    email: venkataguruswamich@gmail.com

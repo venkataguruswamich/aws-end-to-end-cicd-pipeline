@@ -1,0 +1,11 @@
+Order Platform ({{ .Release.Name }}) has been deployed to namespace "{{ .Release.Namespace }}".
+
+To verify the deployment:
+  ./scripts/verify.sh --namespace {{ .Release.Namespace }} --release {{ .Release.Name }}
+
+To run the built-in Helm smoke test:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+To access locally with port-forward:
+  kubectl port-forward -n {{ .Release.Namespace }} svc/product-service {{ .Values.productService.service.port }}:{{ .Values.productService.service.port }} &
+  kubectl port-forward -n {{ .Release.Namespace }} svc/order-service {{ .Values.orderService.service.port }}:{{ .Values.orderService.service.port }} &

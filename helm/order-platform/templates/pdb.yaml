@@ -1,0 +1,27 @@
+{{- if .Values.productService.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: product-service-pdb
+  labels:
+    {{- include "order-platform.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.productService.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: product-service
+{{- end }}
+---
+{{- if .Values.orderService.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-service-pdb
+  labels:
+    {{- include "order-platform.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.orderService.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-service
+{{- end }}

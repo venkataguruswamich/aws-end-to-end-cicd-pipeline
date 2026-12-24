@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "order-platform.fullname" . }}-config
+  labels:
+    {{- include "order-platform.labels" . | nindent 4 }}
+data:
+  SPRING_PROFILES_ACTIVE: {{ .Values.config.springProfile | quote }}
+  PRODUCT_SERVICE_URL: {{ printf "http://product-service:%v" .Values.productService.service.port | quote }}
+  PRODUCT_CONNECT_TIMEOUT_MS: {{ .Values.config.productConnectTimeoutMs | quote }}
+  PRODUCT_READ_TIMEOUT_MS: {{ .Values.config.productReadTimeoutMs | quote }}

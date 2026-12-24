@@ -1,0 +1,16 @@
+title = "Gitleaks Configuration - Order Platform"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore example env template and documentation placeholders"
+paths = [
+  '''^\.env\.example$''',
+  '''^docs/.*\.md$''',
+  '''^README\.md$'''
+]
+regexes = [
+  '''change_me_local_only_not_for_prod''',
+  '''123456789012'''
+]

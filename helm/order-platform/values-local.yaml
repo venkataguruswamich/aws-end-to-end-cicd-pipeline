@@ -1,0 +1,28 @@
+global:
+  environment: local
+  imageRegistry: ""
+  imagePullPolicy: IfNotPresent
+
+config:
+  springProfile: local
+
+productService:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  pdb:
+    enabled: false
+
+orderService:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  pdb:
+    enabled: false
+
+ingress:
+  enabled: true
+  className: nginx
+
+networkPolicy:
+  enabled: false

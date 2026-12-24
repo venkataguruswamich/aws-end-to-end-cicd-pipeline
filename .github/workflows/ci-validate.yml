@@ -1,0 +1,52 @@
+name: CI Validation
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  build-and-test:
+    name: Maven Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run unit and integration tests
+        run: mvn -B verify
+
+  helm-and-scripts:
+    name: Validate Helm & Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: 'v3.16.4'
+      - name: Lint Helm chart
+        run: helm lint helm/order-platform
+      - name: Render Helm templates
+        run: helm template order-platform helm/order-platform -f helm/order-platform/values-local.yaml > /dev/null
+      - name: Validate bash scripts
+        run: for f in scripts/*.sh; do bash -n "$f"; done

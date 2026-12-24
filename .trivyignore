@@ -1,0 +1,4 @@
+# Trivy ignore file
+# Add temporary, time-bounded CVE exceptions ONLY with justification and review date.
+# Example:
+# CVE-XXXX-YYYY # Reason: no upstream fix yet; mitigated by network policy (review: YYYY-MM-DD)
