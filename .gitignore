@@ -1,0 +1,51 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+*.keystore
+credentials.json
+aws-credentials*
+kubeconfig*
+*.kubeconfig
+
+# Build outputs
+target/
+build/
+out/
+*.class
+*.jar
+*.war
+*.ear
+dependency-reduced-pom.xml
+
+# Test & scan reports
+coverage/
+jacoco/
+reports/
+trivy-report*
+gitleaks-report*
+*.sarif
+.scannerwork/
+
+# Helm packages & local values
+*.tgz
+helm/**/values-secret*.yaml
+helm/**/secrets.yaml
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.DS_Store
+Thumbs.db
+*.swp
+*~
+*.log

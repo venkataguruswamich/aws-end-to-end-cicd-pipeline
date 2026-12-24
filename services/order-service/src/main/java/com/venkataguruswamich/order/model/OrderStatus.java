@@ -1,0 +1,6 @@
+package com.venkataguruswamich.order.model;
+
+public enum OrderStatus {
+    CONFIRMED,
+    CANCELLED
+}
