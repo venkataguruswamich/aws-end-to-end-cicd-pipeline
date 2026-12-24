@@ -1,4 +1,4 @@
-# Project 01: End-to-End CI/CD Pipeline on AWS
+# End-to-End CI/CD Pipeline on AWS
 
 An industry-style **Order Platform microservices** project with a complete **DevSecOps CI/CD pipeline** built with **Jenkins, Git/GitHub, Java 21 / Spring Boot 3.4, Maven, Docker, Gitleaks, SonarQube, Trivy, Amazon ECR, AWS IAM, Helm, and Kubernetes (local `kind`/`minikube` + AWS EKS)**.
 
