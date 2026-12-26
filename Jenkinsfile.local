@@ -1,0 +1,91 @@
+pipeline {
+    agent any
+
+    environment {
+        AWS_ENDPOINT_URL      = 'http://localhost:4566'
+        AWS_DEFAULT_REGION    = 'us-east-1'
+        AWS_ACCESS_KEY_ID     = 'test'
+        AWS_SECRET_ACCESS_KEY = 'test'
+        ECR_REGISTRY          = '000000000000.dkr.ecr.us-east-1.localhost:4566'
+        PRODUCT_REPO          = 'order-platform/product-service'
+        ORDER_REPO            = 'order-platform/order-service'
+        IMAGE_TAG             = "build-${BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('1. Ensure Floci ECR Repos') {
+            steps {
+                sh '''
+                    aws ecr describe-repositories --repository-names ${PRODUCT_REPO} >/dev/null 2>&1 || \
+                        aws ecr create-repository --repository-name ${PRODUCT_REPO}
+                    aws ecr describe-repositories --repository-names ${ORDER_REPO} >/dev/null 2>&1 || \
+                        aws ecr create-repository --repository-name ${ORDER_REPO}
+                '''
+            }
+        }
+
+        stage('2. Trivy FS Security Scan') {
+            steps {
+                sh '''
+                    trivy fs --severity HIGH,CRITICAL --exit-code 0 --skip-version-check .
+                '''
+            }
+        }
+
+        stage('3. Build Microservice Images') {
+            steps {
+                sh '''
+                    docker build -t ${PRODUCT_REPO}:${IMAGE_TAG} -t ${PRODUCT_REPO}:local -f services/product-service/Dockerfile .
+                    docker build -t ${ORDER_REPO}:${IMAGE_TAG} -t ${ORDER_REPO}:local -f services/order-service/Dockerfile .
+                '''
+            }
+        }
+
+        stage('4. Trivy Image Scan') {
+            steps {
+                sh '''
+                    trivy image --severity HIGH,CRITICAL --exit-code 0 --skip-version-check ${PRODUCT_REPO}:${IMAGE_TAG}
+                    trivy image --severity HIGH,CRITICAL --exit-code 0 --skip-version-check ${ORDER_REPO}:${IMAGE_TAG}
+                '''
+            }
+        }
+
+        stage('5. Push Images to Floci ECR') {
+            steps {
+                sh '''
+                    aws ecr get-login-password --region ${AWS_DEFAULT_REGION} | \
+                        docker login --username AWS --password-stdin ${ECR_REGISTRY}
+
+                    docker tag ${PRODUCT_REPO}:${IMAGE_TAG} ${ECR_REGISTRY}/${PRODUCT_REPO}:${IMAGE_TAG}
+                    docker tag ${PRODUCT_REPO}:local       ${ECR_REGISTRY}/${PRODUCT_REPO}:local
+                    docker tag ${ORDER_REPO}:${IMAGE_TAG}   ${ECR_REGISTRY}/${ORDER_REPO}:${IMAGE_TAG}
+                    docker tag ${ORDER_REPO}:local         ${ECR_REGISTRY}/${ORDER_REPO}:local
+
+                    docker push ${ECR_REGISTRY}/${PRODUCT_REPO}:${IMAGE_TAG}
+                    docker push ${ECR_REGISTRY}/${PRODUCT_REPO}:local
+                    docker push ${ECR_REGISTRY}/${ORDER_REPO}:${IMAGE_TAG}
+                    docker push ${ECR_REGISTRY}/${ORDER_REPO}:local
+                '''
+            }
+        }
+
+        stage('6. Deploy & Verify Locally') {
+            steps {
+                sh '''
+                    docker compose up -d
+                    sleep 25
+                    curl -fsS http://localhost:8081/actuator/health/readiness
+                    echo ""
+                    curl -fsS http://localhost:8082/actuator/health/readiness
+                    echo ""
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker logout ${ECR_REGISTRY} || true'
+        }
+    }
+}
