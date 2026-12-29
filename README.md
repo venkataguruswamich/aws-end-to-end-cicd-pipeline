@@ -216,7 +216,117 @@ Or run the unified **Jenkinsfile** with `DEPLOY_PLATFORM=gcp`.
 
 ---
 
-## 4. Unified `Jenkinsfile` Parameters
+## 4. Observability & Monitoring Deployment (Step-by-Step)
+
+All monitoring ports bind to **`127.0.0.1` only** by default so Prometheus, Grafana, Alertmanager, and Node Exporter are never exposed publicly.
+
+### A. Local Deployment (Docker Compose — Prometheus + Grafana + Alertmanager + Node Exporter)
+
+**Step 1 — Start the Shopty application stack first** *(creates the shared Docker network `platform-net` so Prometheus can reach `product-service:8081` and `order-service:8082`):*
+
+```bash
+cd aws-end-to-end-cicd-pipeline
+docker compose up -d
+```
+
+**Step 2 — Verify backend Prometheus metrics endpoints are live:**
+
+```bash
+curl -fsS http://127.0.0.1:8081/actuator/prometheus | head -n 5
+curl -fsS http://127.0.0.1:8082/actuator/prometheus | head -n 5
+```
+
+**Step 3 — (Optional) Set a custom Grafana admin password:**
+
+```bash
+export GRAFANA_ADMIN_USER=admin
+export GRAFANA_ADMIN_PASSWORD="StrongLocalPassword123!"
+```
+
+*(If skipped, local defaults are `admin` / `change_me_local_only`.)*
+
+**Step 4 — Validate and start the monitoring stack:**
+
+```bash
+docker compose -f observability/docker-compose.yml config --quiet
+docker compose -f observability/docker-compose.yml up -d
+docker compose -f observability/docker-compose.yml ps
+```
+
+**Step 5 — Verify Prometheus scrape targets are `UP`:**
+
+```bash
+curl -fsS http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, health: .health}'
+```
+
+Or open `http://127.0.0.1:9090/targets` in your browser and confirm `prometheus`, `node-exporter`, `product-service`, and `order-service` show **`UP`**.
+
+**Step 6 — Open Grafana & explore auto-provisioned dashboards:**
+
+1. Open **`http://127.0.0.1:3001`** and sign in (`admin` / your password).
+2. Go to **Dashboards → Folder: `Shopty`** — Prometheus is already configured as the default datasource with 3 dashboards:
+   - **Application Overview:** Availability (`up`), request rate, HTTP 4xx/5xx rates, p95 latency, JVM heap, process CPU, GC pause rate.
+   - **Infrastructure Overview:** Host CPU %, memory %, disk available %, load average (`1m`/`5m`).
+   - **CI/CD Overview:** Jenkins build status & duration *(activates once you enable the Jenkins Prometheus Metrics plugin and uncomment the `jenkins` scrape job in `observability/prometheus/prometheus.yml`)*.
+
+**Step 7 — Verify Alert rules & Alertmanager:**
+
+- View loaded rules (`ServiceDown`, `HighHttp5xxRate`, `HighHttpLatencyP95`, `HighJvmHeapUsage`, `HighHostCpuUsage`, `HighHostMemoryUsage`, `LowDiskSpace`): `http://127.0.0.1:9090/alerts`
+- View Alertmanager UI: `http://127.0.0.1:9093`
+- To receive real Slack/Email/PagerDuty alerts, replace the safe placeholder webhook URL in [observability/alertmanager/alertmanager.yml](observability/alertmanager/alertmanager.yml) using secret environment variables (never commit real tokens).
+
+**Step 8 — Stop or reset monitoring stack:**
+
+```bash
+docker compose -f observability/docker-compose.yml down
+# Or also remove stored metric history & Grafana volume:
+docker compose -f observability/docker-compose.yml down -v
+```
+
+### B. Cloud Deployment (AWS EKS / Azure AKS / GCP GKE)
+
+**Option 1 — Self-managed `kube-prometheus-stack` via Helm (works identically on EKS, AKS, and GKE):**
+
+```bash
+# 1. Add Prometheus community Helm repo
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+
+# 2. Install Prometheus, Alertmanager, Node Exporter & Grafana into 'monitoring' namespace
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  --namespace monitoring --create-namespace \
+  --set grafana.service.type=ClusterIP \
+  --set prometheus.service.type=ClusterIP \
+  --set alertmanager.service.type=ClusterIP \
+  --set grafana.adminPassword="<SET_STRONG_PASSWORD_VIA_SECRET>"
+
+# 3. Verify pods are running (notice 'monitoring' namespace is already allowed by NetworkPolicy!)
+kubectl get pods -n monitoring
+
+# 4. Access Grafana & Prometheus safely via port-forward (no public exposure)
+kubectl port-forward -n monitoring svc/monitoring-grafana 3001:80
+kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090
+```
+
+> **Tip:** Both `product-service` and `order-service` already expose `/actuator/prometheus` and the Helm `NetworkPolicy` already allows scraping from the `monitoring` namespace. Import the 3 JSON files from `observability/grafana/dashboards/` into Grafana (or add a `ServiceMonitor` targeting port `8081` & `8082` on path `/actuator/prometheus`).
+
+**Option 2 — Managed Cloud Observability Services:**
+
+| Cloud Platform | Managed Metrics Service | Managed Dashboards | How to Connect |
+| --- | --- | --- | --- |
+| **AWS (EKS)** | Amazon Managed Service for Prometheus (AMP) | Amazon Managed Grafana (AMG) | Install ADOT / Prometheus agent with SigV4 `remote_write` to AMP; add AMP as datasource in AMG. |
+| **Azure (AKS)** | Azure Monitor managed service for Prometheus | Azure Managed Grafana | Enable via `az aks update --enable-azure-monitor-metrics -g <RG> -n <AKS>` and link to Azure Managed Grafana. |
+| **GCP (GKE)** | Google Cloud Managed Service for Prometheus (GMP) | Cloud Monitoring / Grafana | Enable GMP on GKE (`--enable-managed-prometheus`) and deploy a `PodMonitoring` CR scraping `/actuator/prometheus` on `:8081` & `:8082`. |
+
+### C. Observability Troubleshooting
+- **`network aws-end-to-end-cicd-pipeline_platform-net declared as external, but could not be found`:** Start the main app stack first (`docker compose up -d`). If your repo folder has a different name, pass `COMPOSE_PROJECT_NAME=<folder-name> docker compose -f observability/docker-compose.yml up -d`.
+- **`product-service` or `order-service` shows `DOWN` in Prometheus:** Confirm `docker compose ps` shows both services healthy and test `curl http://127.0.0.1:8081/actuator/prometheus`.
+- **CI/CD Overview dashboard shows "No data":** Expected until you install the Jenkins **Prometheus metrics** plugin and uncomment the `jenkins` scrape job in `observability/prometheus/prometheus.yml`.
+- **Grafana login fails after changing password env var:** Grafana only reads `GF_SECURITY_ADMIN_PASSWORD` on first volume creation; reset with `docker exec shopty-grafana grafana cli admin reset-admin-password <new-pass>`.
+
+---
+
+## 5. Unified `Jenkinsfile` Parameters
 
 | Parameter | Options / Default | Purpose |
 | --- | --- | --- |
@@ -231,7 +341,7 @@ Legacy pipeline files (`Jenkinsfile.local`, `Jenkinsfile.frontend.example`) have
 
 ---
 
-## 5. Repository Structure & File Guide
+## 6. Repository Structure & File Guide
 
 ```text
 aws-end-to-end-cicd-pipeline/
@@ -282,7 +392,7 @@ aws-end-to-end-cicd-pipeline/
 
 ---
 
-## 6. Commonly Used Commands Cheat Sheet
+## 7. Commonly Used Commands Cheat Sheet
 
 ```bash
 # Build & test backend (unit + integration tests + JaCoCo)
@@ -322,7 +432,7 @@ DELETE_CLUSTER=true ./scripts/cleanup.sh
 
 ---
 
-## 7. Documentation Index
+## 8. Documentation Index
 
 - [Repository Audit Report](docs/REPOSITORY_AUDIT.md)
 - [File Cleanup Report](docs/FILE_CLEANUP_REPORT.md)
