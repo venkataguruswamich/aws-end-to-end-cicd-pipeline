@@ -1,0 +1,17 @@
+# Safe placeholder Alertmanager configuration (zero real secrets in Git).
+# Replace the webhook URL or add Slack/SMTP receivers via environment secrets in production.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: default-webhook
+  group_by: ["alertname", "severity", "application"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default-webhook
+    webhook_configs:
+      - url: "http://127.0.0.1:5001/alerts"
+        send_resolved: true

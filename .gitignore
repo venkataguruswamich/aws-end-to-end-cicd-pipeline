@@ -37,6 +37,17 @@ gitleaks-report*
 helm/**/values-secret*.yaml
 helm/**/secrets.yaml
 
+# Terraform state & local variable files
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform/
+
+# Observability runtime data
+observability/grafana/data/
+observability/prometheus/data/
+observability/alertmanager/data/
+
 # IDE & OS
 .idea/
 *.iml

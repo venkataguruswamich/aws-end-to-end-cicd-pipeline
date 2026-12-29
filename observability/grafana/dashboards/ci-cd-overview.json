@@ -1,0 +1,52 @@
+{
+  "uid": "shopty-cicd-overview",
+  "title": "CI/CD Overview",
+  "tags": ["shopty", "jenkins", "ci-cd"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Jenkins Target Status",
+      "description": "Requires Jenkins Prometheus Metrics plugin and uncommenting the jenkins scrape job in prometheus.yml.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "up{job=\"jenkins\"}", "legendFormat": "{{instance}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Jenkins Build Rate (by result)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 0 },
+      "targets": [
+        { "expr": "sum by (result) (rate(default_jenkins_builds_duration_milliseconds_summary_count[15m]))", "legendFormat": "{{result}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Jenkins Average Build Duration (s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "sum by (jenkins_job) (rate(default_jenkins_builds_duration_milliseconds_summary_sum[1h])) / clamp_min(sum by (jenkins_job) (rate(default_jenkins_builds_duration_milliseconds_summary_count[1h])), 0.001) / 1000", "legendFormat": "{{jenkins_job}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Prometheus Scrape Targets Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        { "expr": "count by (job) (up == 1)", "legendFormat": "{{job}}" }
+      ]
+    }
+  ]
+}

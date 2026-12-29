@@ -1,26 +1,54 @@
-# Architecture Deep Dive — Order Platform CI/CD
+# Architecture Deep Dive — Shopty (Order Platform)
 
-## Service-to-Service Communication
+This document reflects the **actual implemented** runtime, CI/CD, and observability architecture.
 
-1. A client sends `POST /api/v1/orders` with `{ productId, customerEmail, quantity }` to **order-service** (`:8082`).
-2. **order-service** calls **product-service** (`:8081`) via Spring `RestClient` (`POST /api/v1/products/{id}/reserve`) with explicit connect (`2000ms`) and read (`3000ms`) timeouts.
-3. **product-service** checks stock quantity atomically in a database transaction, decrements inventory, and returns the reserved product (SKU + unit price).
-4. **order-service** calculates `totalAmount = price × quantity`, persists the `CONFIRMED` order, and returns `201 Created`.
-5. If `product-service` is unreachable or returns `409 Conflict` (insufficient stock), `order-service` returns `502 Bad Gateway` with a structured JSON error payload.
+## Editable Architecture Diagram
 
-## Security Architecture
+See [architecture.mmd](architecture.mmd) (also rendered below):
 
-- **Shift-left scanning:** Gitleaks catches secrets before compilation; Trivy blocks fixable `HIGH`/`CRITICAL` OS & Maven CVEs before image push.
-- **Container hardening:**
-  - Multi-stage builds keep Maven & JDK out of runtime images.
-  - Containers run as non-root UID/GID `10001:10001`.
-  - Kubernetes enforces `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and `automountServiceAccountToken: false`.
-  - Only `/tmp` is mounted as a writable `emptyDir`.
-- **Network isolation:** `NetworkPolicy` allows ingress to `product-service` only from `order-service`, `ingress-nginx`, and `monitoring` namespaces.
-- **Least-privilege IAM:** `iam/jenkins-ecr-eks-role-policy.json` restricts ECR push/pull strictly to the two `order-platform/*` repositories and `eks:DescribeCluster` strictly to `order-platform-eks`.
+```mermaid
+flowchart TB
+    subgraph CICD["Unified Multi-Cloud DevSecOps CI/CD Flow"]
+        DEV["Developer"] --> GH["GitHub Repository"]
+        GH --> J["Unified Jenkinsfile\n(DEPLOY_PLATFORM)"]
+        J --> S1["Common Stages:\nValidate → Gitleaks → Semgrep\nMaven/Vite → Tests & JaCoCo\nSonarQube → Trivy FS & Image"]
+        S1 --> SW{"DEPLOY_PLATFORM"}
+        SW -->|"local-floci-compose"| FLOCI["Local Floci ECR (:4566)\n→ Docker Compose"]
+        SW -->|"local-floci-kubernetes"| FLK8S["Local Floci ECR + kind\n→ Helm (values-local.yaml)"]
+        SW -->|"aws"| AWS["Amazon ECR\n→ Amazon EKS (Helm)"]
+        SW -->|"azure"| AZ["Azure ACR\n→ Azure AKS (Helm)"]
+        SW -->|"gcp"| GCP["Google Artifact Registry\n→ GKE (Helm)"]
+    end
 
-## Deployment & Rollback Design
+    subgraph RUNTIME["Deployed Shopty Application"]
+        USR["User / Browser"] --> FE["frontend\nReact + Vite + Nginx\n(:3000 → :8080, UID 10001)"]
+        FE -->|"/api/v1/products"| PS["product-service\nSpring Boot 3.5.16 (:8081)"]
+        FE -->|"/api/v1/orders"| OS["order-service\nSpring Boot 3.5.16 (:8082)"]
+        OS -->|"POST /reserve"| PS
+        PS --> DB[("PostgreSQL 16 (:5432)")]
+        OS --> DB
+    end
 
-- Every image uses an immutable tag (`<git-sha>-<build-number>`), never floating `:latest`.
-- Helm deploys with `--atomic --wait --timeout 5m`, so failed readiness probes automatically revert the Kubernetes state.
-- `scripts/verify.sh` verifies rollout status, runs the Helm test hook pod, and performs real HTTP smoke tests including an inter-service order creation.
+    subgraph OBS["Observability & Alerting Stack (127.0.0.1 only)"]
+        NE["Node Exporter (:9100)"]
+        PROM["Prometheus (:9090)\nScrape every 15s"]
+        AM["Alertmanager (:9093)\nPlaceholder Webhook"]
+        GRAF["Grafana (:3001)\nApp / Infra / CI-CD Dashboards"]
+
+        PS -.->|"/actuator/prometheus"| PROM
+        OS -.->|"/actuator/prometheus"| PROM
+        NE -.->|"/metrics"| PROM
+        PROM --> GRAF
+        PROM --> AM
+    end
+
+    FLOCI --> RUNTIME
+    FLK8S --> RUNTIME
+    AWS --> RUNTIME
+    AZ --> RUNTIME
+    GCP --> RUNTIME
+```
+
+## Notes on Implemented vs Optional Components
+- **Implemented & Active:** `frontend`, `product-service`, `order-service`, `postgres`, unified `Jenkinsfile`, `Prometheus`, `Alertmanager`, `Node Exporter`, `Grafana` (with 3 provisioned dashboards).
+- **Optional (requires enabling):** Jenkins Prometheus Metrics plugin scrape target (commented out in `observability/prometheus/prometheus.yml`) and cAdvisor (documented in `observability/exporters/README.md`).
