@@ -31,11 +31,13 @@ fi
 echo "Building Docker images locally with tag '${IMAGE_TAG}'..."
 docker build -t "order-platform/product-service:${IMAGE_TAG}" -f services/product-service/Dockerfile .
 docker build -t "order-platform/order-service:${IMAGE_TAG}"   -f services/order-service/Dockerfile .
+docker build -t "order-platform/frontend:${IMAGE_TAG}"        -f frontend/Dockerfile frontend
 
 if command -v kind >/dev/null 2>&1 && kind get clusters | grep -qx "${CLUSTER_NAME}"; then
   echo "Loading images into kind cluster '${CLUSTER_NAME}'..."
   kind load docker-image "order-platform/product-service:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
   kind load docker-image "order-platform/order-service:${IMAGE_TAG}"   --name "${CLUSTER_NAME}"
+  kind load docker-image "order-platform/frontend:${IMAGE_TAG}"        --name "${CLUSTER_NAME}"
 fi
 
 ./scripts/deploy.sh --env local --namespace "${NAMESPACE}" --release order-platform --tag "${IMAGE_TAG}"

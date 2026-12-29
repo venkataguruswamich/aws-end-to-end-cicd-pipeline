@@ -20,6 +20,13 @@ orderService:
   pdb:
     enabled: false
 
+frontend:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  pdb:
+    enabled: false
+
 ingress:
   enabled: true
   className: nginx

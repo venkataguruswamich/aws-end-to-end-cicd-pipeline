@@ -40,6 +40,7 @@ pipeline {
         HELM_RELEASE       = 'order-platform'
         ECR_PRODUCT_REPO   = 'order-platform/product-service'
         ECR_ORDER_REPO     = 'order-platform/order-service'
+        ECR_FRONTEND_REPO  = 'order-platform/frontend'
         SONAR_SERVER_NAME  = 'SonarQube'
         REPORTS_DIR        = "${WORKSPACE}/reports"
         MAVEN_OPTS         = '-Xmx1024m'
@@ -67,6 +68,7 @@ pipeline {
                     echo "=== Validating repository structure ==="
                     for path in pom.xml services/product-service/pom.xml services/order-service/pom.xml \
                                 services/product-service/Dockerfile services/order-service/Dockerfile \
+                                frontend/Dockerfile frontend/nginx.conf \
                                 helm/order-platform/Chart.yaml .gitleaks.toml; do
                         test -f "$path" || { echo "Missing required file: $path"; exit 1; }
                     done
@@ -77,7 +79,7 @@ pipeline {
                     done
 
                     echo "=== Checking Dockerfiles for non-root USER ==="
-                    for df in services/*/Dockerfile; do
+                    for df in services/*/Dockerfile frontend/Dockerfile; do
                         grep -Eq '^USER [1-9][0-9]*' "$df" || { echo "Dockerfile must run as non-root numeric UID: $df"; exit 1; }
                     done
 
@@ -88,7 +90,7 @@ pipeline {
 
                     if command -v hadolint >/dev/null 2>&1; then
                         echo "=== Linting Dockerfiles with hadolint ==="
-                        hadolint services/product-service/Dockerfile services/order-service/Dockerfile
+                        hadolint services/product-service/Dockerfile services/order-service/Dockerfile frontend/Dockerfile
                     else
                         echo "hadolint not installed; skipping optional Dockerfile lint."
                     fi
@@ -178,18 +180,21 @@ pipeline {
         stage('Docker Image Build') {
             steps {
                 script {
-                    env.LOCAL_PRODUCT_IMAGE = "order-platform/product-service:${env.IMAGE_TAG}"
-                    env.LOCAL_ORDER_IMAGE   = "order-platform/order-service:${env.IMAGE_TAG}"
+                    env.LOCAL_PRODUCT_IMAGE  = "order-platform/product-service:${env.IMAGE_TAG}"
+                    env.LOCAL_ORDER_IMAGE    = "order-platform/order-service:${env.IMAGE_TAG}"
+                    env.LOCAL_FRONTEND_IMAGE = "order-platform/frontend:${env.IMAGE_TAG}"
                 }
                 sh '''
                     set -euo pipefail
                     echo "=== Building hardened Docker images ==="
-                    docker build --pull -t "${LOCAL_PRODUCT_IMAGE}" -f services/product-service/Dockerfile .
-                    docker build --pull -t "${LOCAL_ORDER_IMAGE}"   -f services/order-service/Dockerfile .
+                    docker build --pull -t "${LOCAL_PRODUCT_IMAGE}"  -f services/product-service/Dockerfile .
+                    docker build --pull -t "${LOCAL_ORDER_IMAGE}"    -f services/order-service/Dockerfile .
+                    docker build --pull -t "${LOCAL_FRONTEND_IMAGE}" -f frontend/Dockerfile frontend
 
                     echo "=== Scanning built Docker images with Trivy ==="
                     trivy image --severity "${TRIVY_SEVERITY}" --ignore-unfixed --exit-code 1 --ignorefile .trivyignore "${LOCAL_PRODUCT_IMAGE}"
                     trivy image --severity "${TRIVY_SEVERITY}" --ignore-unfixed --exit-code 1 --ignorefile .trivyignore "${LOCAL_ORDER_IMAGE}"
+                    trivy image --severity "${TRIVY_SEVERITY}" --ignore-unfixed --exit-code 1 --ignorefile .trivyignore "${LOCAL_FRONTEND_IMAGE}"
                 '''
             }
         }
@@ -212,12 +217,15 @@ pipeline {
 
                     PRODUCT_REMOTE="${ECR_REGISTRY}/${ECR_PRODUCT_REPO}:${IMAGE_TAG}"
                     ORDER_REMOTE="${ECR_REGISTRY}/${ECR_ORDER_REPO}:${IMAGE_TAG}"
+                    FRONTEND_REMOTE="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${IMAGE_TAG}"
 
-                    docker tag "${LOCAL_PRODUCT_IMAGE}" "${PRODUCT_REMOTE}"
-                    docker tag "${LOCAL_ORDER_IMAGE}"   "${ORDER_REMOTE}"
+                    docker tag "${LOCAL_PRODUCT_IMAGE}"  "${PRODUCT_REMOTE}"
+                    docker tag "${LOCAL_ORDER_IMAGE}"    "${ORDER_REMOTE}"
+                    docker tag "${LOCAL_FRONTEND_IMAGE}" "${FRONTEND_REMOTE}"
 
                     docker push "${PRODUCT_REMOTE}"
                     docker push "${ORDER_REMOTE}"
+                    docker push "${FRONTEND_REMOTE}"
 
                     echo "${ECR_REGISTRY}" > "${REPORTS_DIR}/ecr_registry.txt"
                 '''
@@ -243,8 +251,9 @@ pipeline {
                         sh '''
                             set -euo pipefail
                             if command -v kind >/dev/null 2>&1 && kind get clusters | grep -q '^order-platform$'; then
-                                kind load docker-image "${LOCAL_PRODUCT_IMAGE}" --name order-platform
-                                kind load docker-image "${LOCAL_ORDER_IMAGE}"   --name order-platform
+                                kind load docker-image "${LOCAL_PRODUCT_IMAGE}"  --name order-platform
+                                kind load docker-image "${LOCAL_ORDER_IMAGE}"    --name order-platform
+                                kind load docker-image "${LOCAL_FRONTEND_IMAGE}" --name order-platform
                             fi
                             ./scripts/deploy.sh \
                                 --env local \

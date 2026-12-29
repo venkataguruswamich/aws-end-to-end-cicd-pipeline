@@ -9,6 +9,7 @@ pipeline {
         ECR_REGISTRY          = '000000000000.dkr.ecr.us-east-1.localhost:4566'
         PRODUCT_REPO          = 'order-platform/product-service'
         ORDER_REPO            = 'order-platform/order-service'
+        FRONTEND_REPO         = 'order-platform/frontend'
         IMAGE_TAG             = "build-${BUILD_NUMBER}"
     }
 
@@ -18,6 +19,7 @@ pipeline {
                 sh '''
                     aws ecr create-repository --repository-name ${PRODUCT_REPO} 2>/dev/null || echo "Repo ${PRODUCT_REPO} already exists"
                     aws ecr create-repository --repository-name ${ORDER_REPO} 2>/dev/null || echo "Repo ${ORDER_REPO} already exists"
+                    aws ecr create-repository --repository-name ${FRONTEND_REPO} 2>/dev/null || echo "Repo ${FRONTEND_REPO} already exists"
                 '''
             }
         }
@@ -30,11 +32,12 @@ pipeline {
             }
         }
 
-        stage('3. Build Microservice Images') {
+        stage('3. Build Microservice & Frontend Images') {
             steps {
                 sh '''
                     docker build -t ${PRODUCT_REPO}:${IMAGE_TAG} -t ${PRODUCT_REPO}:local -f services/product-service/Dockerfile .
                     docker build -t ${ORDER_REPO}:${IMAGE_TAG} -t ${ORDER_REPO}:local -f services/order-service/Dockerfile .
+                    docker build --pull -t ${FRONTEND_REPO}:${IMAGE_TAG} -t ${FRONTEND_REPO}:local -f frontend/Dockerfile frontend
                 '''
             }
         }
@@ -42,8 +45,9 @@ pipeline {
         stage('4. Trivy Image Scan') {
             steps {
                 sh '''
-                    trivy image --severity HIGH,CRITICAL --exit-code 0 --skip-version-check ${PRODUCT_REPO}:${IMAGE_TAG}
-                    trivy image --severity HIGH,CRITICAL --exit-code 0 --skip-version-check ${ORDER_REPO}:${IMAGE_TAG}
+                    trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 --skip-version-check ${PRODUCT_REPO}:${IMAGE_TAG}
+                    trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 --skip-version-check ${ORDER_REPO}:${IMAGE_TAG}
+                    trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --skip-version-check ${FRONTEND_REPO}:${IMAGE_TAG}
                 '''
             }
         }
@@ -58,11 +62,15 @@ pipeline {
                     docker tag ${PRODUCT_REPO}:local       ${ECR_REGISTRY}/${PRODUCT_REPO}:local
                     docker tag ${ORDER_REPO}:${IMAGE_TAG}   ${ECR_REGISTRY}/${ORDER_REPO}:${IMAGE_TAG}
                     docker tag ${ORDER_REPO}:local         ${ECR_REGISTRY}/${ORDER_REPO}:local
+                    docker tag ${FRONTEND_REPO}:${IMAGE_TAG} ${ECR_REGISTRY}/${FRONTEND_REPO}:${IMAGE_TAG}
+                    docker tag ${FRONTEND_REPO}:local      ${ECR_REGISTRY}/${FRONTEND_REPO}:local
 
                     docker push ${ECR_REGISTRY}/${PRODUCT_REPO}:${IMAGE_TAG}
                     docker push ${ECR_REGISTRY}/${PRODUCT_REPO}:local
                     docker push ${ECR_REGISTRY}/${ORDER_REPO}:${IMAGE_TAG}
                     docker push ${ECR_REGISTRY}/${ORDER_REPO}:local
+                    docker push ${ECR_REGISTRY}/${FRONTEND_REPO}:${IMAGE_TAG}
+                    docker push ${ECR_REGISTRY}/${FRONTEND_REPO}:local
                 '''
             }
         }
@@ -75,6 +83,8 @@ pipeline {
                     curl -fsS http://localhost:8081/actuator/health/readiness
                     echo ""
                     curl -fsS http://localhost:8082/actuator/health/readiness
+                    echo ""
+                    curl -fsS http://localhost:3000/healthz
                     echo ""
                 '''
             }

@@ -53,6 +53,7 @@ HELM_ARGS=(
   -f "${VALUES_FILE}"
   --set "productService.image.tag=${IMAGE_TAG}"
   --set "orderService.image.tag=${IMAGE_TAG}"
+  --set "frontend.image.tag=${IMAGE_TAG}"
   --atomic
   --wait
   --timeout 5m

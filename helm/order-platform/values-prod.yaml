@@ -34,15 +34,26 @@ orderService:
     enabled: true
     minAvailable: 1
 
+frontend:
+  replicaCount: 2
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+
 ingress:
   enabled: true
   className: alb
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
-    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health/readiness
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
   hosts:
-    - host: api.example.com
+    - host: shopty.example.com
       paths:
         - path: /api/v1/products
           pathType: Prefix
@@ -52,6 +63,10 @@ ingress:
           pathType: Prefix
           service: order-service
           port: 8082
+        - path: /
+          pathType: Prefix
+          service: frontend
+          port: 8080
 
 networkPolicy:
   enabled: true

@@ -29,8 +29,17 @@ public class Product {
     @Column(length = 500)
     private String description;
 
+    @Column(nullable = false, length = 64)
+    private String category = "General";
+
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal price;
+
+    @Column(nullable = false)
+    private Integer discountPercent = 0;
+
+    @Column(length = 500)
+    private String imageUrl;
 
     @Column(nullable = false)
     private Integer stockQuantity;
@@ -45,10 +54,26 @@ public class Product {
     }
 
     public Product(String sku, String name, String description, BigDecimal price, Integer stockQuantity) {
+        this(sku, name, description, "General", price, 0, null, stockQuantity);
+    }
+
+    public Product(
+            String sku,
+            String name,
+            String description,
+            String category,
+            BigDecimal price,
+            Integer discountPercent,
+            String imageUrl,
+            Integer stockQuantity
+    ) {
         this.sku = sku;
         this.name = name;
         this.description = description;
+        this.category = (category == null || category.isBlank()) ? "General" : category.trim();
         this.price = price;
+        this.discountPercent = discountPercent == null ? 0 : discountPercent;
+        this.imageUrl = (imageUrl == null || imageUrl.isBlank()) ? null : imageUrl.trim();
         this.stockQuantity = stockQuantity;
     }
 
@@ -96,12 +121,36 @@ public class Product {
         this.description = description;
     }
 
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = (category == null || category.isBlank()) ? "General" : category.trim();
+    }
+
     public BigDecimal getPrice() {
         return price;
     }
 
     public void setPrice(BigDecimal price) {
         this.price = price;
+    }
+
+    public Integer getDiscountPercent() {
+        return discountPercent;
+    }
+
+    public void setDiscountPercent(Integer discountPercent) {
+        this.discountPercent = discountPercent == null ? 0 : discountPercent;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = (imageUrl == null || imageUrl.isBlank()) ? null : imageUrl.trim();
     }
 
     public Integer getStockQuantity() {

@@ -15,6 +15,7 @@ done
 echo "=== Checking deployment rollout status in '${NAMESPACE}' ==="
 kubectl rollout status deployment/product-service -n "${NAMESPACE}" --timeout=180s
 kubectl rollout status deployment/order-service   -n "${NAMESPACE}" --timeout=180s
+kubectl rollout status deployment/frontend        -n "${NAMESPACE}" --timeout=180s
 
 echo "=== Checking pod readiness ==="
 kubectl get pods -n "${NAMESPACE}" -o wide
@@ -22,12 +23,14 @@ kubectl get pods -n "${NAMESPACE}" -o wide
 echo "=== Running Helm test hook ==="
 helm test "${RELEASE}" -n "${NAMESPACE}" --logs
 
-echo "=== Running end-to-end API smoke test via temporary port-forward ==="
+echo "=== Running end-to-end API & UI smoke test via temporary port-forward ==="
 PF_PID_PROD=""
 PF_PID_ORD=""
+PF_PID_FE=""
 cleanup() {
   [[ -n "${PF_PID_PROD}" ]] && kill "${PF_PID_PROD}" >/dev/null 2>&1 || true
   [[ -n "${PF_PID_ORD}" ]] && kill "${PF_PID_ORD}" >/dev/null 2>&1 || true
+  [[ -n "${PF_PID_FE}" ]] && kill "${PF_PID_FE}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -35,8 +38,11 @@ kubectl port-forward -n "${NAMESPACE}" svc/product-service 18081:8081 >/dev/null
 PF_PID_PROD=$!
 kubectl port-forward -n "${NAMESPACE}" svc/order-service 18082:8082 >/dev/null 2>&1 &
 PF_PID_ORD=$!
+kubectl port-forward -n "${NAMESPACE}" svc/frontend 18080:8080 >/dev/null 2>&1 &
+PF_PID_FE=$!
 sleep 3
 
+curl -fsS http://127.0.0.1:18080/healthz | grep -q 'ok'
 curl -fsS http://127.0.0.1:18081/actuator/health/readiness | grep -q '"UP"'
 curl -fsS http://127.0.0.1:18082/actuator/health/readiness | grep -q '"UP"'
 curl -fsS http://127.0.0.1:18081/api/v1/products | grep -q 'SKU-1001'

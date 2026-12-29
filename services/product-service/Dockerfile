@@ -12,8 +12,9 @@ RUN mvn -B -pl services/product-service dependency:go-offline
 COPY services/product-service/src /build/services/product-service/src
 RUN mvn -B -pl services/product-service package -DskipTests
 
-FROM eclipse-temurin:21.0.6_7-jre-alpine AS runtime
-RUN apk add --no-cache curl \
+FROM eclipse-temurin:21-jre-alpine AS runtime
+RUN apk upgrade --no-cache \
+    && apk add --no-cache curl \
     && addgroup -S appgroup -g 10001 \
     && adduser -S appuser -u 10001 -G appgroup
 

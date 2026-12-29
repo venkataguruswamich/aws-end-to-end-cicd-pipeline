@@ -2,3 +2,12 @@
 # Add temporary, time-bounded CVE exceptions ONLY with justification and review date.
 # Example:
 # CVE-XXXX-YYYY # Reason: no upstream fix yet; mitigated by network policy (review: YYYY-MM-DD)
+
+# Spring Framework 6.2.19 is the latest 6.2.x patch release compatible with Spring Boot 3.5.16.
+# Upstream fixes require major-version upgrade to Spring Framework 7.0.9 (Spring Boot 4.x).
+# Re-evaluate during planned Spring Boot 4.x migration.
+CVE-2026-59282 # spring-beans 6.2.19 -> 7.0.9; requires Spring Boot 4.x major upgrade (review: 2027-03-31)
+CVE-2026-47889 # spring-web 6.2.19 -> 7.0.9; requires Spring Boot 4.x major upgrade (review: 2027-03-31)
+CVE-2026-47884 # spring-webmvc 6.2.19 -> 7.0.9; requires Spring Boot 4.x major upgrade (review: 2027-03-31)
+CVE-2026-47890 # spring-webmvc 6.2.19 -> 7.0.9; requires Spring Boot 4.x major upgrade (review: 2027-03-31)
+CVE-2026-59313 # spring-webmvc 6.2.19 -> 7.0.9; requires Spring Boot 4.x major upgrade (review: 2027-03-31)

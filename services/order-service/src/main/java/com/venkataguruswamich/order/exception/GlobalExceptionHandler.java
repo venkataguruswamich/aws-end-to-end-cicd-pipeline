@@ -19,6 +19,11 @@ public class GlobalExceptionHandler {
         return buildError(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, Object>> handleBadRequest(IllegalArgumentException ex) {
+        return buildError(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
     @ExceptionHandler(ProductServiceException.class)
     public ResponseEntity<Map<String, Object>> handleProductService(ProductServiceException ex) {
         return buildError(HttpStatus.BAD_GATEWAY, ex.getMessage());

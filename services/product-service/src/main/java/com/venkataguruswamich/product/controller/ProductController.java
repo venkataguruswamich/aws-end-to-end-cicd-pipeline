@@ -11,8 +11,10 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -28,8 +30,11 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<ProductResponse> listProducts() {
-        return productService.listProducts();
+    public List<ProductResponse> listProducts(
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String q
+    ) {
+        return productService.listProducts(category, q);
     }
 
     @GetMapping("/{id}")
@@ -41,6 +46,14 @@ public class ProductController {
     public ResponseEntity<ProductResponse> createProduct(@Valid @RequestBody ProductRequest request) {
         ProductResponse created = productService.createProduct(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PutMapping("/{id}")
+    public ProductResponse updateProduct(
+            @PathVariable Long id,
+            @Valid @RequestBody ProductRequest request
+    ) {
+        return productService.updateProduct(id, request);
     }
 
     @PostMapping("/{id}/reserve")
