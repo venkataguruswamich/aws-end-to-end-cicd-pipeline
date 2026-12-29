@@ -89,7 +89,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     image: order-platform/frontend:${IMAGE_TAG:-local}
-    container_name: order-platform-frontend
+    container_name: frontend
     restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-3000}:8080"

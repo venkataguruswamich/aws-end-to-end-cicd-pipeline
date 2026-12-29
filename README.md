@@ -1,245 +1,180 @@
-# End-to-End CI/CD Pipeline on AWS
+# Shopty (Order Platform) — End-to-End DevSecOps CI/CD Pipeline
 
-An industry-style **Order Platform microservices** project with a complete **DevSecOps CI/CD pipeline** built with **Jenkins, Git/GitHub, Java 21 / Spring Boot 3.4, Maven, Docker, Gitleaks, SonarQube, Trivy, Amazon ECR, AWS IAM, Helm, and Kubernetes (local `kind`/`minikube` + AWS EKS)**.
-
----
-
-## 1. Project Introduction & Business Use Case
-
-Modern engineering teams cannot rely on manual JAR uploads, untagged container images, or untested production deployments. This project models an e-commerce **Order Management Platform** made of two communicating microservices:
-
-| Service | Port | Responsibility | Database |
-| --- | --- | --- | --- |
-| `product-service` | `8081` | Manages product catalog, pricing, and stock reservation | H2 (local/tests) or PostgreSQL (Docker Compose/prod) |
-| `order-service` | `8082` | Accepts customer orders, reserves stock via `product-service`, and records confirmed orders | H2 (local/tests) or PostgreSQL (Docker Compose/prod) |
-
-Every code push flows through an automated 11-stage **Jenkinsfile** that validates code, scans for secrets, builds, runs unit + integration tests, checks code quality, scans vulnerabilities, builds hardened non-root Docker images, pushes to Amazon ECR using IAM roles (zero hardcoded credentials), deploys via Helm, and verifies the live deployment with automatic rollback on failure.
+A production-hardened, Shopify-style e-commerce microservices platform (**Shopty**) built with **React + Vite + Tailwind CSS + Nginx**, **Java 21 / Spring Boot 3.5.16**, **PostgreSQL 16**, and an end-to-end **DevSecOps CI/CD pipeline** using **Jenkins, Maven, Gitleaks, SonarQube, Trivy, Docker, Helm, and Kubernetes** — ready for **Local (Docker Compose / kind)**, **AWS (ECR + EKS)**, and **Azure (ACR + AKS)**.
 
 ---
 
-## 2. Architecture Diagram
+## 1. Architecture Diagram
 
-```mermaid
-flowchart LR
-    Dev["Developer (Ubuntu / VS Code)"] -->|"git push"| GH["GitHub Repository"]
-    GH -->|"Webhook / Poll"| J["Jenkins Pipeline (11 Stages)"]
-
-    subgraph Pipeline["CI/CD & DevSecOps Gates"]
-        S1["1. Checkout & 2. Source Validation"]
-        S2["3. Gitleaks Secret Scan"]
-        S3["4. Maven Build & 5. Unit/IT Tests + JaCoCo"]
-        S4["6. SonarQube Quality Gate"]
-        S5["7. Trivy FS Scan & 8. Docker Build + Image Scan"]
-    end
-
-    J --> S1 --> S2 --> S3 --> S4 --> S5
-    S5 -->|"IAM Role Auth (No Keys)"| ECR["Amazon ECR"]
-    S5 -->|"helm upgrade --atomic"| K8S["Kubernetes (kind / EKS)"]
-    ECR --> K8S
-    K8S --> V["11. Verification & Smoke Tests"]
-    V -.->|"On Failure"| RB["Helm Rollback"]
-
-    subgraph Runtime["Runtime Cluster (Namespace: order-platform)"]
-        ING["Ingress (nginx / AWS ALB)"] --> OS["order-service :8082"]
-        ING --> PS["product-service :8081"]
-        OS -->|"POST /api/v1/products/{id}/reserve"| PS
-    end
-
-    K8S --> Runtime
-```
+![Shopty Architecture Diagram](docs/architecture.jpg)
 
 See [docs/architecture.md](docs/architecture.md) for deeper component communication and security details.
 
----
+### Services & Ports
 
-## 3. Why Each Tool Is Required
-
-| Tool | Role in This Project | Why It Matters |
-| --- | --- | --- |
-| **Git & GitHub** | Version control, PR validation, trigger source | Tracks every change, enables code review, anchors image tags to Git SHAs |
-| **Java 21 / Spring Boot 3.4** | Microservices runtime & REST APIs | Industry-standard enterprise backend with Actuator probes & Prometheus metrics |
-| **Maven** | Multi-module build & dependency manager | Compiles both services, runs Surefire/Failsafe tests, produces JaCoCo reports |
-| **Gitleaks** | Secret scanning | Stops accidental commits of AWS keys, tokens, or passwords before build |
-| **SonarQube** | Static code analysis & Quality Gate | Catches bugs, code smells, security hotspots, and low test coverage |
-| **Trivy** | SCA & container vulnerability scanner | Fails pipeline on fixable `HIGH`/`CRITICAL` CVEs and misconfigurations |
-| **Docker** | Multi-stage container packaging | Builds small, reproducible, non-root (`UID 10001`) runtime images |
-| **Amazon ECR** | Private managed container registry | Stores versioned images securely inside your AWS account |
-| **AWS IAM** | Role-based least-privilege access | Lets Jenkins push to ECR and deploy to EKS without long-lived keys |
-| **Helm** | Kubernetes package manager | Parameterizes `local` vs `prod` configs and provides atomic deploys/rollbacks |
-| **Kubernetes (kind / EKS)** | Container orchestration | Handles rolling updates, health probes, HPA, NetworkPolicies, and PDBs |
+| Service (`container_name`) | Host Port | Container Port | Responsibility | Tech Stack |
+| --- | --- | --- | --- | --- |
+| `frontend` | `3000` | `8080` | Storefront UI, Cart, Checkout, Order Lookup, Merchant Admin & Nginx reverse proxy | React 18, Vite 6, Tailwind CSS, `nginx:stable-alpine` (`UID 10001`) |
+| `product-service` | `8081` | `8081` | Product catalog, categories, discounts, admin CRUD (`PUT`), atomic stock reservation | Java 21, Spring Boot `3.5.16`, JPA (`UID 10001`) |
+| `order-service` | `8082` | `8082` | Multi-item & single-item checkout, email lookup, status workflow (`CONFIRMED` → `SHIPPED` → `DELIVERED`) | Java 21, Spring Boot `3.5.16`, JPA (`UID 10001`) |
+| `order-platform-postgres` | *(internal)* | `5432` | Relational database for Docker Compose / prod (H2 in-memory for tests) | `postgres:16.6-alpine` |
 
 ---
 
-## 4. Prerequisites (Ubuntu Linux)
+## 2. Platform-by-Platform Changes Required (Local vs AWS vs Azure)
 
-Install these tools on Ubuntu for full local learning:
+Use the tables below to know **exactly which files and values to change** depending on where you deploy.
 
-- Git, curl, jq
-- OpenJDK 21 (`openjdk-21-jdk`) and Maven (`maven`)
-- Docker Engine & Docker Compose plugin
-- `kubectl`, `helm` v3, and `kind` (or `minikube`)
-- `gitleaks` and `trivy`
-- Optional: AWS CLI v2 (only needed for AWS EKS deployment)
-- Optional: Jenkins (native or Docker) for running the pipeline locally
+### A. Local (Docker Compose / `kind` / `minikube`) — Zero Cloud Cost
 
-Quick check command:
-```bash
-java -version && mvn -version && docker --version && docker compose version && kubectl version --client && helm version && gitleaks version && trivy --version
-```
+No cloud accounts or code edits required.
+
+| File | What to Set / Verify |
+| --- | --- |
+| `.env` *(copied from `.env.example`)* | Keep defaults (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `SPRING_PROFILES_ACTIVE=docker`, `IMAGE_TAG=local`). Never commit `.env`. |
+| `docker-compose.yml` | Already configured with `frontend` (`3000:8080`), `product-service` (`8081:8081`), `order-service` (`8082:8082`), and `postgres`. |
+| `helm/order-platform/values-local.yaml` | Uses `imageRegistry: ""`, `replicaCount: 1`, `ingress.className: nginx`, `networkPolicy.enabled: false`. |
+| `Jenkinsfile.local` *(optional local CI)* | Uses local Floci ECR emulator (`http://localhost:4566`) and deploys via `docker compose up -d`. |
+
+### B. AWS Deployment (Amazon ECR + Amazon EKS + AWS ALB + IAM/IRSA)
+
+| File | Exact Changes Required for AWS |
+| --- | --- |
+| `.env` *(or Jenkins Env)* | Set `AWS_REGION` (e.g. `ap-south-1`), `AWS_ACCOUNT_ID`, `EKS_CLUSTER_NAME` (e.g. `order-platform-eks`), `K8S_NAMESPACE=order-platform`, `SPRING_PROFILES_ACTIVE=prod`. |
+| `helm/order-platform/values-prod.yaml` | • `global.imageRegistry`: `"<AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com"`<br>• `serviceAccount.annotations`: uncomment and set `eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/<IRSA_ROLE_NAME>`<br>• `ingress.className`: `alb`<br>• `ingress.hosts[0].host`: your Route 53 domain (e.g. `shopty.yourdomain.com`) |
+| `iam/` | Attach the least-privilege IAM Role policies (ECR push + EKS describe/update) to your Jenkins EC2/IRSA role — **never hardcode AWS access keys**. |
+| `Jenkinsfile` | Run with parameters `DEPLOY_TARGET=aws-eks`, `AWS_REGION`, `EKS_CLUSTER_NAME`, `K8S_NAMESPACE`. The pipeline authenticates via IAM Role, pushes `product-service`, `order-service`, and `frontend` to ECR, and deploys via `./scripts/deploy.sh --env aws`. |
+| **AWS Console / CLI Prerequisites** | 1. Create 3 ECR repositories: `order-platform/product-service`, `order-platform/order-service`, `order-platform/frontend`.<br>2. Provision EKS cluster + AWS Load Balancer Controller.<br>3. For Docker Compose on EC2 instead of EKS, open port `3000` in the EC2 Security Group (keep `8081`/`8082` internal). |
+
+### C. Azure Deployment (Azure ACR + Azure AKS + Application Gateway / Nginx Ingress)
+
+This repository defaults to AWS in `Jenkinsfile` and `values-prod.yaml`. To deploy the exact same containers to **Azure**, make these changes:
+
+| File | Exact Changes Required for Azure |
+| --- | --- |
+| `helm/order-platform/values-prod.yaml` | • `global.imageRegistry`: `"<ACR_NAME>.azurecr.io"`<br>• `serviceAccount.annotations`: replace AWS IRSA annotation with Azure Workload Identity:<br>&nbsp;&nbsp;`azure.workload.identity/client-id: "<MANAGED_IDENTITY_CLIENT_ID>"`<br>• `ingress.className`: `nginx` (or `azure-application-gateway` if using AGIC)<br>• Remove `alb.ingress.kubernetes.io/*` annotations (or replace with `cert-manager.io/cluster-issuer` / `appgw.ingress.kubernetes.io/*` annotations)<br>• `ingress.hosts[0].host`: your Azure DNS / custom domain (e.g. `shopty.yourdomain.com`) |
+| `Jenkinsfile` *(Registry & Auth Stages)* | Replace AWS CLI login/push with Azure CLI:<br>• **Login:** `az acr login --name <ACR_NAME>`<br>• **Tag & Push:** `<ACR_NAME>.azurecr.io/order-platform/{product-service,order-service,frontend}:${IMAGE_TAG}`<br>• **Cluster Auth:** replace `aws eks update-kubeconfig ...` with:<br>&nbsp;&nbsp;`az aks get-credentials --resource-group <RG_NAME> --name <AKS_CLUSTER_NAME> --overwrite-existing` |
+| `scripts/deploy.sh` | No structural changes needed — pass your ACR registry directly:<br>`./scripts/deploy.sh --env aws --namespace order-platform --release order-platform --tag "${IMAGE_TAG}" --registry "<ACR_NAME>.azurecr.io"` |
+| `Jenkinsfile.frontend.example` | In stage **5. Push to Registry**, replace `aws ecr get-login-password` / `ECR_REGISTRY` with `az acr login --name <ACR_NAME>` and `<ACR_NAME>.azurecr.io`. |
+| **Database (Production)** | For managed PostgreSQL on Azure (**Azure Database for PostgreSQL Flexible Server**), set `SPRING_DATASOURCE_URL=jdbc:postgresql://<SERVER>.postgres.database.azure.com:5432/order_platform?sslmode=require`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` via **Kubernetes Secrets** (synced from Azure Key Vault CSI driver, never committed to Git). |
+| **Azure Portal / CLI Prerequisites** | ```bash<br>az group create -n rg-shopty -l centralindia<br>az acr create -g rg-shopty -n <ACR_NAME> --sku Basic<br>az aks create -g rg-shopty -n aks-shopty --node-count 2 --attach-acr <ACR_NAME> --generate-ssh-keys<br>az aks get-credentials -g rg-shopty -n aks-shopty<br>``` |
 
 ---
 
-## 5. Quick Start (Local First — Zero AWS Cost)
-
-### Option A: Build, Test & Run with Docker Compose
+## 3. Quick Start (Local — Docker Compose)
 
 ```bash
 git clone https://github.com/venkataguruswamich/aws-end-to-end-cicd-pipeline.git
 cd aws-end-to-end-cicd-pipeline
 
-# 1. Create your local .env (never commit .env!)
+# 1. Create local env file (never commit .env)
 cp .env.example .env
 
-# 2. Run Maven unit & integration tests (uses in-memory H2)
+# 2. Run Maven unit & integration tests + JaCoCo coverage
 mvn -B verify
 
-# 3. Start PostgreSQL, product-service, and order-service
+# 3. Build and start PostgreSQL, product-service, order-service, and frontend
 docker compose up --build -d
 
-# 4. Verify health & API communication
-curl -s http://localhost:8081/actuator/health | jq
-curl -s http://localhost:8082/actuator/health | jq
-curl -s http://localhost:8081/api/v1/products | jq
-
-# 5. Place an order (order-service reserves stock from product-service)
-curl -s -X POST http://localhost:8082/api/v1/orders \
-  -H 'Content-Type: application/json' \
-  -d '{"productId":1,"customerEmail":"learner@example.com","quantity":2}' | jq
-
-# 6. Confirm product stock decreased from 100 to 98
-curl -s http://localhost:8081/api/v1/products/1 | jq
+# 4. Open Shopty UI in your browser
+#    http://localhost:3000
 ```
 
-Optional local SonarQube server:
+Verify endpoints:
 ```bash
-docker compose --profile quality up -d sonarqube
-# Open http://localhost:9000 (default admin/admin; change immediately)
+curl -fsS http://localhost:3000/healthz
+curl -fsS http://localhost:3000/health/product
+curl -fsS http://localhost:3000/health/order
+curl -fsS http://localhost:3000/api/v1/products | jq
 ```
 
-### Option B: Deploy to Local Kubernetes (`kind` + Helm)
+> **Note:** If you previously ran an older version of this repo with PostgreSQL, reset the volume once so the updated Shopty schema and 6 seeded products load cleanly:
+> ```bash
+> docker compose down -v && docker compose up --build -d
+> ```
+
+### Local Kubernetes (`kind` / `minikube` + Helm)
 
 ```bash
 chmod +x scripts/*.sh
 ./scripts/local-setup.sh
 ```
 
-What this does:
-1. Creates a `kind` cluster named `order-platform` (or uses `minikube`).
-2. Builds non-root Docker images for both services.
-3. Loads images into `kind`.
-4. Runs `helm upgrade --install --atomic --wait` with `helm/order-platform/values-local.yaml`.
-5. Executes `scripts/verify.sh` (rollout status, Helm test hook, and end-to-end API smoke test).
+---
 
-### Testing Rollback Locally
+## 4. Jenkins CI/CD Files
+
+| File | Purpose |
+| --- | --- |
+| [Jenkinsfile](Jenkinsfile) | Full 11-stage production DevSecOps pipeline (Checkout, Validation, Gitleaks, Maven Build, Unit/IT Tests + JaCoCo, SonarQube Quality Gate, Trivy FS & Image Scans, Docker Build, ECR Push, Atomic Helm Deploy, Verification + Rollback). |
+| [Jenkinsfile.local](Jenkinsfile.local) | Local Docker Compose + Floci ECR pipeline for practicing CI/CD without AWS cost. |
+| [Jenkinsfile.frontend.example](Jenkinsfile.frontend.example) | Standalone example Jenkins pipeline for building, scanning, pushing, and deploying only the `frontend` UI. |
+
+Full setup guide: [docs/jenkins-setup.md](docs/jenkins-setup.md).
+
+---
+
+## 5. Security & Quality Validation
+
+All Dockerfiles (`frontend`, `product-service`, `order-service`) use multi-stage builds, minimal Alpine images upgraded with `apk upgrade --no-cache`, non-root `USER 10001:10001`, `read_only` root filesystem compatibility, and `HEALTHCHECK` probes.
 
 ```bash
-# Check release history
-helm history order-platform -n order-platform
+# Run Gitleaks & Trivy locally
+./scripts/security-scan.sh
 
-# Roll back to previous revision (and re-verify)
-./scripts/rollback.sh --namespace order-platform --release order-platform
+# Scan built Docker images (exit code 1 on unignored HIGH/CRITICAL CVEs)
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore order-platform/frontend:local
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore order-platform/product-service:local
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore order-platform/order-service:local
+
+# Validate Helm chart for local & prod
+helm lint helm/order-platform -f helm/order-platform/values-local.yaml
+helm lint helm/order-platform -f helm/order-platform/values-prod.yaml
 ```
 
----
-
-## 6. Jenkins 11-Stage Pipeline Overview
-
-The [Jenkinsfile](Jenkinsfile) executes these exact stages:
-
-1. **Checkout** — pulls source, computes immutable image tag `<short-git-sha>-<build-number>`.
-2. **Source Validation** — checks required files, `bash -n`, non-root Dockerfiles, `helm lint`, and optional `hadolint`.
-3. **Gitleaks Secret Scanning** — scans Git history/repo using `.gitleaks.toml` and archives SARIF report.
-4. **Maven Build** — runs `mvn -B clean package -DskipTests -DskipITs`.
-5. **Unit and Integration Testing** — runs `mvn -B verify`, publishes JUnit XML results, archives JaCoCo coverage.
-6. **SonarQube Code Quality Scanning** — analyzes code and enforces Quality Gate (`waitForQualityGate abortPipeline: true`).
-7. **Trivy Security Scanning** — scans filesystem for `HIGH`/`CRITICAL` vulnerabilities & misconfigs.
-8. **Docker Image Build** — builds hardened images for both services and scans both images with Trivy.
-9. **Docker Image Push to Amazon ECR** — runs only when `DEPLOY_TARGET=aws-eks`; authenticates via IAM Role.
-10. **Kubernetes Deployment** — runs `./scripts/deploy.sh` with `--atomic --wait`.
-11. **Deployment Verification** — runs `./scripts/verify.sh`; on failure, `post.failure` triggers rollback.
-
-Full Jenkins & SonarQube setup guide: [docs/jenkins-setup.md](docs/jenkins-setup.md).
+> Temporary CVE exceptions with justification and review dates are tracked in [.trivyignore](.trivyignore).
 
 ---
 
-## 7. AWS Deployment & Estimated Cost
-
-For step-by-step ECR, EKS, and least-privilege IAM instructions, see [docs/aws-deployment.md](docs/aws-deployment.md).
-
-| AWS Resource | Free Tier / Learning Estimate (`ap-south-1`) |
-| --- | --- |
-| Amazon ECR (2 repos, ~1 GB) | ~$0.10/month (500 MB free tier first 12 months) |
-| Jenkins EC2 (`t3.small` or `t3.medium`) | ~$15–30/month if left running 24/7 (stop when idle!) |
-| EKS Control Plane | **~$73/month** ($0.10/hr) — delete right after lab! |
-| EKS Worker Nodes (2 × `t3.small`) | ~$30/month — delete right after lab! |
-
-> **Cost Tip:** Learn Jenkins, Maven, Docker, Gitleaks, Trivy, SonarQube, and Helm **100% locally first**. Spin up EKS only for a 1–2 hour practice session (< $1 total), then delete it immediately.
-
----
-
-## 8. Repository Structure & File Guide
+## 6. Repository Structure
 
 ```text
 aws-end-to-end-cicd-pipeline/
-├── pom.xml                          # Maven multi-module parent (Java 21, Spring Boot 3.4.3, JaCoCo)
+├── pom.xml                          # Maven multi-module parent (Java 21, Spring Boot 3.5.16, JaCoCo)
 ├── services/
-│   ├── product-service/             # Catalog & inventory API + unit/IT tests + non-root Dockerfile
-│   └── order-service/               # Order API calling product-service + unit/IT tests + Dockerfile
-├── docker-compose.yml               # Local stack: Postgres, both services, optional SonarQube
-├── Jenkinsfile                      # Complete 11-stage declarative DevSecOps pipeline
+│   ├── product-service/             # Catalog, categories, discounts, atomic reserve (:8081)
+│   └── order-service/               # Multi-item checkout, lookup, status workflow (:8082)
+├── frontend/                        # Shopty UI (React + Vite + Tailwind + non-root Nginx :8080)
+├── docker-compose.yml               # Local stack: postgres, product-service, order-service, frontend
+├── Jenkinsfile                      # 11-stage production DevSecOps pipeline
+├── Jenkinsfile.local                # Local Floci ECR + Docker Compose pipeline
+├── Jenkinsfile.frontend.example     # Standalone frontend CI/CD example
 ├── .gitleaks.toml                   # Secret scanning rules
 ├── sonar-project.properties         # Multi-module SonarQube config
-├── .trivyignore                     # Audited CVE exception template (empty by default)
+├── .trivyignore                     # Audited, time-bounded CVE exceptions
 ├── .hadolint.yaml                   # Dockerfile lint policy
-├── iam/                             # Least-privilege IAM trust & ECR/EKS role policies
-├── k8s/                             # Raw Kubernetes manifests (restricted Pod Security)
-├── helm/order-platform/             # Helm v3 chart (local & prod values, HPA, PDB, NetPol, tests)
-├── scripts/
-│   ├── local-setup.sh               # Spin up kind/minikube, build, load, deploy, verify
-│   ├── deploy.sh                    # Atomic Helm deploy for local or AWS EKS
-│   ├── verify.sh                    # Rollout check, Helm test, live API smoke tests
-│   ├── rollback.sh                  # Safe Helm rollback + automatic post-rollback verification
-│   ├── security-scan.sh             # Run Gitleaks & Trivy locally
-│   └── cleanup.sh                   # Tear down Helm release, namespace, Compose, optional kind
-├── .github/workflows/ci-validate.yml # GitHub Actions PR validation
-└── docs/                            # Architecture, Jenkins, AWS, Troubleshooting, Interview Guide
+├── iam/                             # Least-privilege AWS IAM role policies
+├── k8s/                             # Hardened Kubernetes manifests (frontend, APIs, Ingress)
+├── helm/order-platform/             # Helm v3 chart (local & prod values, HPA, PDB, NetPol)
+├── scripts/                         # local-setup, deploy, verify, rollback, security-scan, cleanup
+└── docs/                            # architecture.jpg + detailed guides
 ```
 
 ---
 
-## 9. Security Validation Commands
-
-```bash
-./scripts/security-scan.sh
-helm lint helm/order-platform -f helm/order-platform/values-local.yaml
-helm template order-platform helm/order-platform -f helm/order-platform/values-prod.yaml > /dev/null
-```
-
----
-
-## 10. Cleanup Instructions
+## 7. Cleanup
 
 ```bash
 # Local Kubernetes + Docker Compose cleanup
 ./scripts/cleanup.sh
 
-# Also delete the local kind cluster
+# Also delete local kind cluster
 DELETE_CLUSTER=true ./scripts/cleanup.sh
 ```
 
 ---
 
-## 11. Further Learning
+## 8. Further Learning
 
 - [Architecture Deep Dive](docs/architecture.md)
 - [Jenkins & SonarQube Setup](docs/jenkins-setup.md)
